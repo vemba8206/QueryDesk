@@ -2,9 +2,6 @@ fastapi
 uvicorn[standard]
 python-multipart
 pydantic-settings
-sqlalchemy
-psycopg[binary]
-pgvector
 google-genai
 pypdf
 python-docx

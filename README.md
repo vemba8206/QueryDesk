@@ -1,25 +1,41 @@
 # QueryDesk
 
-QueryDesk is a planned full-stack AI document assistant built around Retrieval-Augmented Generation (RAG). This repository currently contains only the initial project scaffold.
+QueryDesk is a local document assistant. Upload PDF, DOCX, PPTX, or TXT files, then generate summaries and ask questions using Gemini. Phase 1 stores files and extracted text locally.
 
-## Planned stack
+## Requirements
 
-- Frontend: React, TypeScript, and Tailwind CSS
-- Backend: Python and FastAPI
-- Database: Supabase PostgreSQL with pgvector
-- AI: Gemini API and Gemini Embedding API
-- Document processing: pypdf, python-docx, and python-pptx
-- Future deployment: Vercel and Render
+Python 3.11+ and Node.js 20+. A Gemini API key is needed for summaries and answers. Uploads and document management work without one.
 
-## Structure
+## Start on Windows PowerShell
 
-- `backend/main.py`: minimal FastAPI app with a `/health` endpoint
-- `backend/routes/`: future document and chat API endpoints
-- `backend/services/`: future extraction, chunking, embeddings, retrieval, answer generation, and summarization
-- `backend/config.py`, `database.py`, `models.py`, and `schemas.py`: future settings, persistence, and API data definitions
-- `backend/tests/`: reserved for backend tests
-- `frontend/`: reserved for the React application
+In the project folder, set up and start the backend:
 
-## Intended data flow
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Edit .env and set GEMINI_API_KEY to your key
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
+```
 
-Document extraction → chunking → Gemini embeddings → vector storage in Supabase PostgreSQL with pgvector → retrieval of relevant chunks → Gemini answer generation. The future frontend will call the FastAPI routes, which will coordinate these services and return answers grounded in the uploaded documents.
+In a second terminal, start the frontend:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. The frontend defaults to http://localhost:8000 for API calls. To change it, copy `frontend/.env.example` to `frontend/.env` and edit `VITE_API_URL`.
+
+## Structure and flow
+
+- `frontend/src/`: React, TypeScript, Tailwind CSS interface and API client
+- `backend/routes/`: document and chat endpoints
+- `backend/services/`: extraction, Gemini calls, and future RAG services
+- `backend/data/`: ignored local uploads, extracted text, and JSON metadata
+
+Current flow: upload → validate → extract text → store locally → send document context to Gemini → show answer. Documents are limited to 10 MB. Summaries and answers require the document text to fit within `max_context_chars` in `backend/config.py` (100,000 characters by default). Scanned PDFs require OCR and are not supported.
+
+Future RAG flow: extraction → chunking → Gemini embeddings → Supabase pgvector storage → similarity search → relevant chunk retrieval → Gemini answer generation. The chunking, embeddings, and retrieval files remain unimplemented until that phase.
