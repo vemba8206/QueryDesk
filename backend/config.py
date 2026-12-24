@@ -19,6 +19,15 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     worker_poll_seconds: int = 5
     job_max_attempts: int = 3
+    gemini_generation_model: str = 'gemini-2.5-flash'
+    vector_top_k: int = 20
+    keyword_top_k: int = 20
+    final_top_k: int = 8
+    rrf_k: int = 60
+    keyword_search_enabled: bool = True
+    max_context_tokens: int = 12000
+    max_history_messages: int = 10
+    max_answer_tokens: int = 2048
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @model_validator(mode='after')
@@ -29,6 +38,10 @@ class Settings(BaseSettings):
             raise ValueError('Expected 0 <= CHUNK_OVERLAP < CHUNK_SIZE <= MAX_CHUNK_SIZE')
         if self.embedding_batch_size < 1:
             raise ValueError('EMBEDDING_BATCH_SIZE must be positive')
+        if not (1 <= self.vector_top_k <= 100 and 1 <= self.keyword_top_k <= 100 and 1 <= self.final_top_k <= 100):
+            raise ValueError('Retrieval limits must be between 1 and 100')
+        if self.rrf_k < 1 or self.max_context_tokens < 1 or self.max_history_messages < 0:
+            raise ValueError('Invalid retrieval or context settings')
         return self
 
     def missing(self) -> list[str]:

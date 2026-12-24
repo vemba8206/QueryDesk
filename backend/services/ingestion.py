@@ -28,6 +28,7 @@ def process_job(job: dict, worker_id: str) -> bool:
         payload = [{**p.__dict__, 'embedding': vector} for p, vector in zip(parts, vectors)]
         completed = db.rpc('complete_processing_job', {'p_job_id': job['id'], 'p_worker_id': worker_id, 'p_chunks': payload, 'p_model': settings.gemini_embedding_model}).execute().data
         if completed:
+            db.table('document_summaries').delete().eq('document_id', document_id).eq('user_id', user_id).execute()
             log.info('Document indexed %s chunks=%s', document_id, len(parts))
         return bool(completed)
     except Exception as exc:

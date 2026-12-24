@@ -24,3 +24,25 @@ class DocumentPage(BaseModel):
 
 class Preview(BaseModel):
     text: str
+
+class ConversationCreate(BaseModel):
+    title: str = Field(default='New conversation', min_length=1, max_length=200)
+    document_ids: list[UUID] = Field(default_factory=list, max_length=20)
+
+class ConversationUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+class DocumentSelection(BaseModel):
+    document_ids: list[UUID] = Field(max_length=20)
+
+class ChatRequest(BaseModel):
+    conversation_id: UUID
+    question: str = Field(min_length=1, max_length=4000)
+    client_request_id: UUID | None = None
+
+class RegenerateRequest(BaseModel):
+    conversation_id: UUID
+    user_message_id: UUID
+
+class SummaryRequest(BaseModel):
+    summary_type: str = Field(default='brief', pattern='^(brief|detailed|key_takeaways|important_concepts|executive)$')
