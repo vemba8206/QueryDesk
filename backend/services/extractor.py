@@ -1,22 +1,82 @@
+from dataclasses import dataclass, field
 from io import BytesIO
-
+import re
+import unicodedata
 from docx import Document
 from pptx import Presentation
 from pypdf import PdfReader
 
+@dataclass
+class Block:
+    text: str
+    page_number: int | None = None
+    slide_number: int | None = None
+    section_title: str | None = None
+    metadata: dict = field(default_factory=dict)
 
-def extract(data: bytes, extension: str) -> str:
-    stream = BytesIO(data)
-    if extension == ".txt":
-        text = data.decode("utf-8-sig")
-    elif extension == ".pdf":
-        text = "\n".join(page.extract_text() or "" for page in PdfReader(stream).pages)
-    elif extension == ".docx":
-        text = "\n".join(p.text for p in Document(stream).paragraphs)
-    elif extension == ".pptx":
-        text = "\n".join(shape.text for slide in Presentation(stream).slides for shape in slide.shapes if shape.has_text_frame)
+@dataclass
+class Extraction:
+    blocks: list[Block]
+    page_count: int | None = None
+
+def normalize(text: str) -> str:
+    text = unicodedata.normalize('NFKC', text).replace('\x00', '')
+    text = re.sub(r'[ \t]+', ' ', text)
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
+
+def extract(data: bytes, extension: str) -> Extraction:
+    blocks: list[Block] = []
+    if extension == 'pdf':
+        reader = PdfReader(BytesIO(data))
+        if reader.is_encrypted:
+            raise ValueError('Password-protected PDFs are unsupported')
+        for number, page in enumerate(reader.pages, 1):
+            text = normalize(page.extract_text() or '')
+            if text:
+                blocks.append(Block(text, page_number=number))
+        page_count = len(reader.pages)
+    elif extension == 'docx':
+        document = Document(BytesIO(data)); heading = None
+        for element in document.element.body:
+            if element.tag.endswith('}p'):
+                from docx.text.paragraph import Paragraph
+                p = Paragraph(element, document)
+                text = normalize(p.text)
+                if p.style.name.startswith('Heading'):
+                    heading = text
+                if text:
+                    blocks.append(Block(text, section_title=heading))
+            elif element.tag.endswith('}tbl'):
+                from docx.table import Table
+                table = Table(element, document)
+                for row in table.rows:
+                    text = normalize(' | '.join(cell.text for cell in row.cells))
+                    if text: blocks.append(Block(text, section_title=heading))
+        page_count = None
+    elif extension == 'pptx':
+        deck = Presentation(BytesIO(data))
+        for number, slide in enumerate(deck.slides, 1):
+            title = normalize(slide.shapes.title.text) if slide.shapes.title else None
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    text = normalize(shape.text)
+                    if text: blocks.append(Block(text, slide_number=number, section_title=title))
+                if shape.has_table:
+                    for row in shape.table.rows:
+                        text = normalize(' | '.join(cell.text for cell in row.cells))
+                        if text: blocks.append(Block(text, slide_number=number, section_title=title))
+            if slide.has_notes_slide:
+                text = normalize(slide.notes_slide.notes_text_frame.text)
+                if text: blocks.append(Block(text, slide_number=number, section_title=title, metadata={'speaker_notes': True}))
+        page_count = len(deck.slides)
     else:
-        raise ValueError("Unsupported file type")
-    if not text.strip():
-        raise ValueError("The document contains no extractable text. Scanned PDFs need OCR, which is not supported yet.")
-    return text
+        try: text = data.decode('utf-8-sig')
+        except UnicodeDecodeError: text = data.decode('cp1252')
+        heading = None
+        for paragraph in re.split(r'\n\s*\n', normalize(text)):
+            if paragraph.startswith('#'): heading = paragraph.splitlines()[0].lstrip('# ').strip()
+            blocks.append(Block(paragraph, section_title=heading))
+        page_count = None
+    if not blocks:
+        raise ValueError('No extractable text; scanned documents require OCR')
+    return Extraction(blocks, page_count)

@@ -1,41 +1,37 @@
 # QueryDesk
 
-QueryDesk is a local document assistant. Upload PDF, DOCX, PPTX, or TXT files, then generate summaries and ask questions using Gemini. Phase 1 stores files and extracted text locally.
+This stage contains the FastAPI foundation, Supabase schema, authenticated document API, and durable document ingestion worker. The React/Vite toolchain is initialized; the UI and RAG/chat endpoints belong to later prompts.
 
-## Requirements
+## Configure Supabase
 
-Python 3.11+ and Node.js 20+. A Gemini API key is needed for summaries and answers. Uploads and document management work without one.
+Create a Supabase project, then run `supabase/migrations/001_initial_schema.sql` in its SQL editor. The migration creates the private `documents` Storage bucket, pgvector tables, RLS policies, indexes, and job RPCs. Do not use a production database for tests.
 
-## Start on Windows PowerShell
+Copy `backend/.env.example` to `backend/.env`. Set the Supabase URL, anon key, service role key, and Gemini API key. Keep this file private. The service role key is only for the backend and worker. Copy `frontend/.env.example` to `frontend/.env` when Prompt 3 begins; its values are public client configuration.
 
-In the project folder, set up and start the backend:
+The migration uses `vector(768)` and the backend requests 768 dimensions from `gemini-embedding-001`. Changing the model or dimensions requires a compatible schema migration and re-indexing documents. Scanned PDFs require OCR, which is not included.
+
+## Run on Windows PowerShell
+
+Start the API from `backend`:
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
-# Edit .env and set GEMINI_API_KEY to your key
 .\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
 ```
 
-In a second terminal, start the frontend:
+Start the durable worker in another terminal from `backend`:
 
 ```powershell
-cd frontend
-npm install
-npm run dev
+cd backend
+.\.venv\Scripts\python.exe -m services.ingestion
 ```
 
-Open http://localhost:5173. The frontend defaults to http://localhost:8000 for API calls. To change it, copy `frontend/.env.example` to `frontend/.env` and edit `VITE_API_URL`.
+The API provides `/health`, `/ready`, and authenticated `/api/v1/documents` routes. Send a Supabase access token in `Authorization: Bearer <token>`. The frontend toolchain can be checked with `cd frontend`, `npm install`, and `npm run build`; no application UI is provided in this stage.
 
-## Structure and flow
+## Processing
 
-- `frontend/src/`: React, TypeScript, Tailwind CSS interface and API client
-- `backend/routes/`: document and chat endpoints
-- `backend/services/`: extraction, Gemini calls, and future RAG services
-- `backend/data/`: ignored local uploads, extracted text, and JSON metadata
+Upload → validate → private Storage → PostgreSQL job → extract → structure-aware chunk → batch Gemini embeddings → atomic pgvector write → completed status. The worker claims jobs with a lease, retries failures up to three times, and recovers expired leases. Only completed documents should be used for retrieval in the next phase. Original files are limited to 25 MB. Estimated chunk token counts use a conservative character heuristic, not Gemini's exact token count.
 
-Current flow: upload → validate → extract text → store locally → send document context to Gemini → show answer. Documents are limited to 10 MB. Summaries and answers require the document text to fit within `max_context_chars` in `backend/config.py` (100,000 characters by default). Scanned PDFs require OCR and are not supported.
-
-Future RAG flow: extraction → chunking → Gemini embeddings → Supabase pgvector storage → similarity search → relevant chunk retrieval → Gemini answer generation. The chunking, embeddings, and retrieval files remain unimplemented until that phase.
+Run backend tests from `backend` with `.\.venv\Scripts\python.exe -m pytest -q`. Live Supabase migration and RLS verification require a configured test project. Authentication flows and the frontend UI are scheduled for Prompt 3; the backend validates Supabase tokens now.

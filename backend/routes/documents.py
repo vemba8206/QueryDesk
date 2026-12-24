@@ -1,69 +1,75 @@
-from datetime import datetime, timezone
-from pathlib import Path
-from uuid import uuid4
-
-from fastapi import APIRouter, File, HTTPException, UploadFile
-
+from uuid import UUID, uuid4
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+from auth import current_user
 from config import settings
-from database import all_documents, save_documents, text_path, upload_path
-from schemas import DocumentInfo, TextResponse
+from database import admin, owned_document
+from schemas import DocumentInfo, DocumentPage, Preview
+from services.uploads import MIME, validate_upload
 from services.extractor import extract
-from services.summarizer import summarize
 
-router = APIRouter(prefix="/documents", tags=["documents"])
-EXTENSIONS = {".pdf", ".docx", ".pptx", ".txt"}
+router = APIRouter(prefix='/documents', tags=['documents'])
 
-
-def get_document(document_id: str) -> dict:
-    document = next((item for item in all_documents() if item["id"] == document_id), None)
-    if document is None:
-        raise HTTPException(404, "Document not found")
-    return document
-
-
-@router.post("/upload", response_model=DocumentInfo)
-async def upload(file: UploadFile = File(...)):
-    name = Path(file.filename or "").name
-    extension = Path(name).suffix.lower()
-    if extension not in EXTENSIONS or not name:
-        raise HTTPException(415, "Supported file types: PDF, DOCX, PPTX, TXT")
-    data = await file.read(settings.max_upload_bytes + 1)
-    if len(data) > settings.max_upload_bytes:
-        raise HTTPException(413, "File exceeds the 10 MB upload limit")
-    if not data:
-        raise HTTPException(400, "File is empty")
+@router.post('/upload', response_model=DocumentInfo, status_code=202)
+async def upload(file: UploadFile = File(...), user_id: str = Depends(current_user)):
+    data = await file.read(settings.max_upload_size_mb * 1024 * 1024 + 1)
+    name, extension, digest = validate_upload(file.filename or '', data, file.content_type)
+    db = admin()
+    existing = await run_in_threadpool(lambda: db.table('documents').select('*').eq('user_id', user_id).eq('content_hash', digest).limit(1).execute().data)
+    if existing: return existing[0]
+    document_id = str(uuid4()); path = f'{user_id}/{document_id}/{name}'
+    row = {'id': document_id, 'user_id': user_id, 'filename': name, 'original_filename': name, 'file_type': extension, 'mime_type': MIME[extension], 'file_size': len(data), 'storage_path': path, 'content_hash': digest, 'status': 'pending'}
     try:
-        text = extract(data, extension)
+        await run_in_threadpool(lambda: db.storage.from_(settings.supabase_storage_bucket).upload(path, data, {'content-type': MIME[extension], 'upsert': 'false'}))
+        result = await run_in_threadpool(lambda: db.table('documents').insert(row).execute().data[0])
+        await run_in_threadpool(lambda: db.table('processing_jobs').insert({'document_id': document_id, 'user_id': user_id}).execute())
+        return result
     except Exception as exc:
-        raise HTTPException(422, f"Could not extract text: {exc}") from exc
-    document_id = str(uuid4())
-    item = {"id": document_id, "name": name, "file_type": extension[1:].upper(), "size": len(data), "created_at": datetime.now(timezone.utc).isoformat()}
-    upload_path(document_id, extension).write_bytes(data)
-    text_path(document_id).write_text(text, encoding="utf-8")
-    save_documents([*all_documents(), item])
-    return item
+        await run_in_threadpool(lambda: db.table('documents').delete().eq('id', document_id).eq('user_id', user_id).execute())
+        await run_in_threadpool(lambda: db.storage.from_(settings.supabase_storage_bucket).remove([path]))
+        raise HTTPException(503, 'Upload could not be completed') from exc
 
+@router.get('', response_model=DocumentPage)
+def list_documents(user_id: str = Depends(current_user), limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+    rows = admin().table('documents').select('*').eq('user_id', user_id).order('created_at', desc=True).range(offset, offset + limit - 1).execute().data
+    return {'items': rows, 'limit': limit, 'offset': offset}
 
-@router.get("", response_model=list[DocumentInfo])
-def list_documents():
-    return all_documents()
+@router.get('/{document_id}', response_model=DocumentInfo)
+def detail(document_id: UUID, user_id: str = Depends(current_user)):
+    return owned_document(str(document_id), user_id)
 
+@router.get('/{document_id}/status', response_model=DocumentInfo)
+def status(document_id: UUID, user_id: str = Depends(current_user)):
+    return owned_document(str(document_id), user_id)
 
-@router.get("/{document_id}", response_model=DocumentInfo)
-def document_detail(document_id: str):
-    return get_document(document_id)
+@router.get('/{document_id}/preview', response_model=Preview)
+def preview(document_id: UUID, user_id: str = Depends(current_user)):
+    document = owned_document(str(document_id), user_id)
+    if document['status'] != 'completed': raise HTTPException(409, 'Document is not ready')
+    data = admin().storage.from_(settings.supabase_storage_bucket).download(document['storage_path'])
+    content = '\n\n'.join(block.text for block in extract(data, document['file_type']).blocks)
+    return {'text': content[:20000]}
 
+@router.get('/{document_id}/download')
+def download(document_id: UUID, user_id: str = Depends(current_user)):
+    document = owned_document(str(document_id), user_id)
+    data = admin().storage.from_(settings.supabase_storage_bucket).download(document['storage_path'])
+    safe = document['filename'].replace('"', '')
+    return Response(data, media_type=document['mime_type'], headers={'Content-Disposition': f'attachment; filename="{safe}"'})
 
-@router.delete("/{document_id}")
-def delete_document(document_id: str):
-    item = get_document(document_id)
-    save_documents([doc for doc in all_documents() if doc["id"] != document_id])
-    upload_path(document_id, "." + item["file_type"].lower()).unlink(missing_ok=True)
-    text_path(document_id).unlink(missing_ok=True)
-    return {"deleted": True}
+@router.post('/{document_id}/reprocess', response_model=DocumentInfo, status_code=202)
+def reprocess(document_id: UUID, user_id: str = Depends(current_user)):
+    document = owned_document(str(document_id), user_id)
+    if document['status'] != 'failed': raise HTTPException(409, 'Only failed documents can be reprocessed')
+    db = admin()
+    db.table('processing_jobs').update({'status': 'pending', 'attempt_count': 0, 'run_after': 'now()', 'lease_until': None, 'worker_id': None, 'error_message': None}).eq('document_id', str(document_id)).eq('user_id', user_id).execute()
+    return db.table('documents').update({'status': 'pending', 'error_message': None}).eq('id', str(document_id)).eq('user_id', user_id).execute().data[0]
 
-
-@router.post("/{document_id}/summarize", response_model=TextResponse)
-def summarize_document(document_id: str):
-    get_document(document_id)
-    return {"text": summarize(text_path(document_id).read_text(encoding="utf-8"))}
+@router.delete('/{document_id}', status_code=204)
+def delete(document_id: UUID, user_id: str = Depends(current_user)):
+    document = owned_document(str(document_id), user_id)
+    db = admin()
+    db.table('documents').delete().eq('id', str(document_id)).eq('user_id', user_id).execute()
+    db.storage.from_(settings.supabase_storage_bucket).remove([document['storage_path']])
+    return Response(status_code=204)

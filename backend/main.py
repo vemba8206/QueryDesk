@@ -1,14 +1,33 @@
-from fastapi import FastAPI
+from uuid import uuid4
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from config import settings
+from routes.documents import router as documents_router
+from database import admin
 
-from routes import chat, documents
+app = FastAPI(title=settings.app_name)
+app.add_middleware(CORSMiddleware, allow_origins=[s.strip() for s in settings.cors_origins.split(",")], allow_methods=["GET", "POST", "DELETE"], allow_headers=["Authorization", "Content-Type"])
+app.include_router(documents_router, prefix="/api/v1")
 
-app = FastAPI(title="QueryDesk")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
-app.include_router(documents.router)
-app.include_router(chat.router)
-
+@app.middleware("http")
+async def request_id(request: Request, call_next):
+    identifier = request.headers.get("x-request-id", str(uuid4()))[:100]
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = identifier
+    return response
 
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+@app.get("/ready")
+def ready():
+    missing = settings.missing()
+    if missing:
+        return JSONResponse({"status": "not_ready", "missing": missing}, status_code=503)
+    try:
+        admin().table('documents').select('id').limit(1).execute()
+    except Exception:
+        return JSONResponse({"status": "not_ready", "dependency": "supabase"}, status_code=503)
+    return {"status": "ready"}

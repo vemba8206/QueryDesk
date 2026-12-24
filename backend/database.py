@@ -1,41 +1,23 @@
-"""Small local JSON store for phase 1; replace with database access later."""
-
-import json
-from pathlib import Path
-from threading import Lock
-
+"""Server-side Supabase access. User-facing queries also filter by owner."""
+from functools import lru_cache
+from fastapi import HTTPException
+from supabase import Client, create_client
 from config import settings
 
-_lock = Lock()
+@lru_cache
+def admin() -> Client:
+    if not settings.supabase_url or not settings.supabase_service_role_key:
+        raise HTTPException(503, "Supabase server configuration is missing")
+    return create_client(settings.supabase_url, settings.supabase_service_role_key)
 
+@lru_cache
+def auth_client() -> Client:
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise HTTPException(503, "Supabase authentication configuration is missing")
+    return create_client(settings.supabase_url, settings.supabase_anon_key)
 
-def _paths() -> tuple[Path, Path]:
-    root = settings.data_dir
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "uploads").mkdir(exist_ok=True)
-    (root / "texts").mkdir(exist_ok=True)
-    return root, root / "documents.json"
-
-
-def all_documents() -> list[dict]:
-    _, path = _paths()
-    with _lock:
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-
-
-def save_documents(documents: list[dict]) -> None:
-    _, path = _paths()
-    with _lock:
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(documents, indent=2), encoding="utf-8")
-        temporary.replace(path)
-
-
-def text_path(document_id: str) -> Path:
-    root, _ = _paths()
-    return root / "texts" / f"{document_id}.txt"
-
-
-def upload_path(document_id: str, extension: str) -> Path:
-    root, _ = _paths()
-    return root / "uploads" / f"{document_id}{extension}"
+def owned_document(document_id: str, user_id: str) -> dict:
+    result = admin().table("documents").select("*").eq("id", document_id).eq("user_id", user_id).limit(1).execute()
+    if not result.data:
+        raise HTTPException(404, "Document not found")
+    return result.data[0]
