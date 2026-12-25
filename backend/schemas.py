@@ -9,6 +9,7 @@ class DocumentInfo(BaseModel):
     mime_type: str
     file_size: int
     status: str
+    processing_stage: str | None = None
     error_message: str | None = None
     page_count: int | None = None
     chunk_count: int = 0
@@ -24,6 +25,7 @@ class DocumentPage(BaseModel):
 
 class Preview(BaseModel):
     text: str
+    blocks: list[dict] = []
 
 class ConversationCreate(BaseModel):
     title: str = Field(default='New conversation', min_length=1, max_length=200)
@@ -38,11 +40,11 @@ class DocumentSelection(BaseModel):
 class ChatRequest(BaseModel):
     conversation_id: UUID
     question: str = Field(min_length=1, max_length=4000)
+    document_ids: list[UUID] = Field(min_length=1, max_length=20)
     client_request_id: UUID | None = None
 
 class RegenerateRequest(BaseModel):
     conversation_id: UUID
     user_message_id: UUID
+    document_ids: list[UUID] = Field(min_length=1, max_length=20)
 
-class SummaryRequest(BaseModel):
-    summary_type: str = Field(default='brief', pattern='^(brief|detailed|key_takeaways|important_concepts|executive)$')

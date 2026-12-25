@@ -1,11 +1,9 @@
 from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
-from auth import current_user
 from main import app
 from services.retrieval import Source, reciprocal_rank_fusion, select_sources, context_for
 from services.rag import build_prompt, rewrite_query, validate_citations, answer
-from services.summarizer import groups
 
 def row(identifier, content='Evidence about the system', document='doc-a'):
     return {'chunk_id': identifier, 'document_id': document, 'filename': 'notes.txt', 'content': content,
@@ -36,7 +34,7 @@ def test_rewrite_fallback():
 
 def test_no_evidence_abstains_without_generation():
     with patch('services.rag.retrieve', return_value=[]), patch('services.rag.client') as model:
-        text, citations = answer('Unknown?', [], 'user', ['doc'])
+        text, citations = answer('Unknown?', [], ['doc'])
     assert 'do not contain enough' in text and citations == []
     model.assert_not_called()
 
@@ -46,37 +44,40 @@ def test_multi_document_conflict_citations_are_preserved():
     mocked = MagicMock()
     mocked.models.generate_content.return_value.text = 'One says workers [S1]; another says processes [S2].'
     with patch('services.rag.retrieve', return_value=[one, two]), patch('services.rag.client', return_value=mocked):
-        text, citations = answer('How does it run?', [], 'user', ['doc-a', 'doc-b'])
+        text, citations = answer('How does it run?', [], ['doc-a', 'doc-b'])
     assert len(citations) == 2
     assert {c['document_id'] for c in citations} == {'doc-a', 'doc-b'}
     assert '[S1]' in text and '[S2]' in text
 
-def test_summary_groups_cover_all_chunks():
-    rows = [{'content': 'a' * 100, 'chunk_index': i} for i in range(5)]
-    packed = list(groups(rows, 50))
-    assert [r['chunk_index'] for group in packed for r in group] == list(range(5))
+def test_empty_selection_never_retrieves():
+    from services.retrieval import retrieve
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as caught: retrieve('question', [])
+    assert caught.value.status_code == 422
 
-def test_conversation_and_chat_authentication():
+def test_retrieval_passes_only_selected_ids_and_model():
+    from services.retrieval import retrieve
+    from config import settings
+    selected = ['00000000-0000-0000-0000-000000000001']
+    with patch('services.retrieval.embed_query', return_value=[0.0] * 768), patch('services.retrieval.admin') as provider:
+        provider.return_value.rpc.return_value.execute.return_value.data = []
+        assert retrieve('question', selected) == []
+        calls = provider.return_value.rpc.call_args_list
+        assert calls[0].args[0] == 'search_workspace_vectors'
+        assert calls[0].args[1]['p_document_ids'] == selected
+        assert calls[0].args[1]['p_model'] == settings.gemini_embedding_model
+
+def test_conversation_and_chat_validation():
     client = TestClient(app)
-    assert client.get('/api/v1/conversations').status_code == 401
-    assert client.post('/api/v1/chat', json={'conversation_id': 'bad', 'question': ''}).status_code == 401
-    app.dependency_overrides[current_user] = lambda: 'user-1'
-    try:
-        with patch('database.admin') as provider:
-            provider.return_value.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
-            identifier = '00000000-0000-0000-0000-000000000001'
-            assert client.get(f'/api/v1/conversations/{identifier}').status_code == 404
-            assert client.post('/api/v1/chat', json={'conversation_id': identifier, 'question': ''}).status_code == 422
-    finally:
-        app.dependency_overrides.clear()
+    with patch('database.admin') as provider:
+        provider.return_value.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
+        identifier = '00000000-0000-0000-0000-000000000001'
+        assert client.get(f'/api/v1/conversations/{identifier}').status_code == 404
+        assert client.post('/api/v1/chat', json={'conversation_id': identifier, 'question': '', 'document_ids': []}).status_code == 422
 
 def test_stream_error_event():
     client = TestClient(app)
-    app.dependency_overrides[current_user] = lambda: 'user-1'
-    try:
-        with patch('routes.chat._prepare', return_value=(['doc'], [])), patch('routes.chat._save_question', return_value={'id': 'question'}), patch('routes.chat.retrieve', side_effect=RuntimeError('offline')):
-            response = client.post('/api/v1/chat/stream', json={'conversation_id': '00000000-0000-0000-0000-000000000001', 'question': 'What?'})
-            assert 'event: error' in response.text
-            assert 'event: done' not in response.text
-    finally:
-        app.dependency_overrides.clear()
+    with patch('routes.chat._prepare', return_value=(['doc'], [])), patch('routes.chat._save_question', return_value={'id': 'question'}), patch('routes.chat.retrieve', side_effect=RuntimeError('offline')):
+        response = client.post('/api/v1/chat/stream', json={'conversation_id': '00000000-0000-0000-0000-000000000001', 'question': 'What?', 'document_ids': ['00000000-0000-0000-0000-000000000001']})
+        assert 'event: error' in response.text
+        assert 'event: done' not in response.text

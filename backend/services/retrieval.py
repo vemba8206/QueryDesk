@@ -1,4 +1,4 @@
-"""Hybrid retrieval from authorized completed documents."""
+"""Hybrid retrieval from explicitly selected, completed documents."""
 from collections import defaultdict
 from dataclasses import dataclass
 from fastapi import HTTPException
@@ -41,14 +41,14 @@ def select_sources(candidates: list[dict], limit: int, token_budget: int) -> lis
         if len(selected) >= limit: break
     return selected
 
-def retrieve(query: str, user_id: str, document_ids: list[str]) -> list[Source]:
+def retrieve(query: str, document_ids: list[str]) -> list[Source]:
     if not document_ids: raise HTTPException(422, 'Select at least one document')
     vector = embed_query(query)
-    params = {'p_user_id': user_id, 'p_document_ids': document_ids, 'p_embedding': vector, 'p_limit': settings.vector_top_k}
-    dense = admin().rpc('search_document_vectors', params).execute().data or []
+    params = {'p_document_ids': document_ids, 'p_embedding': vector, 'p_model': settings.gemini_embedding_model, 'p_limit': settings.vector_top_k}
+    dense = admin().rpc('search_workspace_vectors', params).execute().data or []
     sparse = []
     if settings.keyword_search_enabled:
-        sparse = admin().rpc('search_document_keywords', {'p_user_id': user_id, 'p_document_ids': document_ids, 'p_query': query, 'p_limit': settings.keyword_top_k}).execute().data or []
+        sparse = admin().rpc('search_workspace_keywords', {'p_document_ids': document_ids, 'p_query': query, 'p_model': settings.gemini_embedding_model, 'p_limit': settings.keyword_top_k}).execute().data or []
     fused = reciprocal_rank_fusion(dense, sparse, settings.rrf_k)
     return select_sources(fused, settings.final_top_k, settings.max_context_tokens)
 

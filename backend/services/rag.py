@@ -34,9 +34,9 @@ def build_prompt(question: str, history: list[dict], sources: list[Source]) -> s
     recent = '\n'.join(f"{m['role']}: {m['content'][:1000]}" for m in history[-settings.max_history_messages:])
     return f"Recent conversation:\n{recent}\n\nEvidence:\n{context_for(sources)}\n\nUser question: {question}"
 
-def answer(question: str, history: list[dict], user_id: str, document_ids: list[str]) -> tuple[str, list[dict]]:
+def answer(question: str, history: list[dict], document_ids: list[str]) -> tuple[str, list[dict]]:
     query = rewrite_query(question, history)
-    sources = retrieve(query, user_id, document_ids)
+    sources = retrieve(query, document_ids)
     if not sources: return 'The selected documents do not contain enough relevant information to answer this question.', []
     prompt = build_prompt(question, history, sources)
     for attempt in range(2):

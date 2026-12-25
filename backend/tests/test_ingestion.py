@@ -8,7 +8,7 @@ from pypdf import PdfWriter
 from services.extractor import Block, Extraction, extract, normalize
 from services.chunker import chunk
 from services.embeddings import EmbeddingError, validate_vector, _embed
-from services.ingestion import retry_delay
+from services.ingestion import retry_delay, process_job
 from services.uploads import validate_upload
 from config import Settings
 from pathlib import Path
@@ -56,6 +56,12 @@ def test_embedding_validation_and_failure(monkeypatch):
 def test_job_retry_bound():
     assert retry_delay(1) == 2
     assert retry_delay(100) == 256
+
+def test_deleted_document_is_not_recreated():
+    with patch('services.ingestion.admin') as provider:
+        provider.return_value.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [{'status': 'deleting'}]
+        assert process_job({'document_id': 'doc', 'id': 'job'}, 'worker') is False
+        provider.return_value.rpc.assert_not_called()
 
 def test_schema_dimension_matches_config():
     sql = (Path(__file__).parents[2] / 'supabase/migrations/001_initial_schema.sql').read_text()

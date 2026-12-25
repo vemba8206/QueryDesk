@@ -5,7 +5,6 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_name: str = "QueryDesk"
     supabase_url: str = ""
-    supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
     supabase_storage_bucket: str = "documents"
     gemini_api_key: str = ""
@@ -16,7 +15,7 @@ class Settings(BaseSettings):
     max_chunk_size: int = 800
     embedding_batch_size: int = 32
     max_upload_size_mb: int = 25
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     worker_poll_seconds: int = 5
     job_max_attempts: int = 3
     gemini_generation_model: str = 'gemini-2.5-flash'
@@ -45,6 +44,6 @@ class Settings(BaseSettings):
         return self
 
     def missing(self) -> list[str]:
-        return [name for name in ("supabase_url", "supabase_anon_key", "supabase_service_role_key", "gemini_api_key") if not getattr(self, name)]
+        return [name for name in ("supabase_url", "supabase_service_role_key", "gemini_api_key") if not getattr(self, name)]
 
 settings = Settings()

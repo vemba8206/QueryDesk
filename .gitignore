@@ -25,3 +25,7 @@ Thumbs.db
 
 # Local document storage
 backend/data/
+*.log
+logs/
+.coverage
+coverage/

@@ -18,7 +18,9 @@ def validate_upload(name: str, data: bytes, content_type: str | None) -> tuple[s
         raise HTTPException(400, "File is empty")
     if len(data) > settings.max_upload_size_mb * 1024 * 1024:
         raise HTTPException(413, "File exceeds upload limit")
-    if content_type and content_type not in (MIME[extension], "application/octet-stream"):
+    accepted_types = {MIME[extension], 'application/octet-stream'}
+    if extension == 'md': accepted_types.add('text/plain')
+    if content_type and content_type not in accepted_types:
         raise HTTPException(415, "File MIME type does not match extension")
     if extension == 'pdf' and not data.startswith(b'%PDF-'):
         raise HTTPException(422, "Invalid PDF signature")
