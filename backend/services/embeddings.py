@@ -2,10 +2,13 @@ import math
 import random
 import time
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from config import settings
 
-class EmbeddingError(RuntimeError): pass
+class EmbeddingError(RuntimeError):
+    def __init__(self, message: str, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
 
 def validate_vector(values: list[float], dimensions: int) -> list[float]:
     if len(values) != dimensions or not all(math.isfinite(v) for v in values):
@@ -27,9 +30,20 @@ def _embed(texts: list[str], task_type: str) -> list[list[float]]:
             if len(vectors) != len(texts): raise EmbeddingError('Embedding response count mismatch')
             return vectors
         except EmbeddingError: raise
-        except Exception as exc:
-            if attempt == 3: raise EmbeddingError('Embedding request failed after retries') from exc
+        except errors.ClientError as exc:
+            code = getattr(exc, 'code', None)
+            if code != 429 or attempt == 3:
+                hint = ('check model name, API key, and permissions' if code in (400, 401, 403, 404)
+                        else 'check Gemini quota and retry later' if code == 429 else 'inspect backend logs')
+                raise EmbeddingError(f'Gemini embedding HTTP {code}: {hint}', retryable=code == 429) from exc
             time.sleep(min(8, 2 ** attempt + random.random()))
+        except errors.ServerError as exc:
+            if attempt == 3: raise EmbeddingError(f'Gemini embedding HTTP {getattr(exc, "code", 500)} after retries', retryable=True) from exc
+            time.sleep(min(8, 2 ** attempt + random.random()))
+        except ValueError as exc:
+            raise EmbeddingError('Embedding SDK rejected its configuration; inspect backend logs') from exc
+        except Exception as exc:
+            raise EmbeddingError(f'Embedding request failed ({type(exc).__name__}); inspect backend logs', retryable=True) from exc
     raise EmbeddingError('Embedding request failed')
 
 def embed_documents(texts: list[str]) -> list[list[float]]:

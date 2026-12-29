@@ -22,8 +22,12 @@ def conversation(conversation_id: str) -> dict:
 
 def selected_documents(conversation_id: str) -> list[str]:
     conversation(conversation_id)
-    rows = admin().table('conversation_documents').select('document_id').eq('conversation_id', conversation_id).execute().data
-    return [str(row['document_id']) for row in rows]
+    selected: list[str] = []
+    while True:
+        rows = admin().table('conversation_documents').select('document_id').eq('conversation_id', conversation_id).order('document_id').range(len(selected), len(selected) + 99).execute().data
+        selected.extend(str(row['document_id']) for row in rows)
+        if len(rows) < 100:
+            return selected
 
 def require_completed(document_ids: list[str]) -> None:
     for identifier in document_ids:

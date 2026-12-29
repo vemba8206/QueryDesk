@@ -9,6 +9,12 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear() })
 const doc: Document = { id: '11111111-1111-1111-1111-111111111111', original_filename: 'report.pdf', file_type: 'pdf', mime_type: 'application/pdf', file_size: 1200, status: 'completed', processing_stage: null, error_message: null, chunk_count: 3, page_count: 2, created_at: '2026-01-01T00:00:00Z' }
 
 describe('shared workspace', () => {
+  it('shows the recorded reason for a failed document', async () => {
+    vi.spyOn(api, 'documents').mockResolvedValue({ items: [{ ...doc, status: 'failed', error_message: 'No extractable text; scanned documents require OCR' }], limit: 100, offset: 0 })
+    render(<App/>)
+    await waitFor(() => expect(screen.getByText('No extractable text; scanned documents require OCR')).toBeTruthy())
+    expect(screen.getByText('Retry processing')).toBeTruthy()
+  })
   it('opens directly and lists documents from the API', async () => {
     vi.spyOn(api, 'documents').mockResolvedValue({ items: [doc], limit: 100, offset: 0 })
     render(<App/>)

@@ -14,11 +14,10 @@ class Settings(BaseSettings):
     chunk_overlap: int = 100
     max_chunk_size: int = 800
     embedding_batch_size: int = 32
-    max_upload_size_mb: int = 25
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     worker_poll_seconds: int = 5
     job_max_attempts: int = 3
-    gemini_generation_model: str = 'gemini-2.5-flash'
+    gemini_generation_model: str = 'gemini-3.5-flash-lite'
     vector_top_k: int = 20
     keyword_top_k: int = 20
     final_top_k: int = 8

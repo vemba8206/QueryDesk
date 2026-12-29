@@ -21,7 +21,7 @@ export const api = {
   deleteDocument: (id: string) => response(`/api/v1/documents/${id}`, { method: 'DELETE' }),
   clearAll: () => json<{ deleted_count: number; failed_ids: string[] }>('/api/v1/documents', { method: 'DELETE' }),
   reprocess: (id: string) => json<Document>(`/api/v1/documents/${id}/reprocess`, { method: 'POST' }),
-  preview: (id: string) => json<Preview>(`/api/v1/documents/${id}/preview`),
+  preview: (id: string, offset = 0) => json<Preview>(`/api/v1/documents/${id}/preview?offset=${offset}`),
   original: (id: string) => response(`/api/v1/documents/${id}/download?inline=true`).then(r => r.blob()),
   download: async (id: string, filename: string) => { const blob = await (await response(`/api/v1/documents/${id}/download`)).blob(); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60000) },
   createConversation: (document_ids: string[]) => json<Conversation>('/api/v1/conversations', body({ document_ids })),

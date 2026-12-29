@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException
 from config import settings
 from database import admin
+from services.chunker import estimate_tokens
 from services.embeddings import embed_query
 
 @dataclass
@@ -33,7 +34,7 @@ def select_sources(candidates: list[dict], limit: int, token_budget: int) -> lis
     for row in candidates:
         text = row['content'].strip()
         if not text or any(text == s.content or (len(text) > 100 and text in s.content) for s in selected): continue
-        tokens = max(1, (len(text) + 3) // 4)
+        tokens = estimate_tokens(text)
         if used + tokens > token_budget: continue
         selected.append(Source(f'S{len(selected)+1}', str(row['chunk_id']), str(row['document_id']), row['filename'], text,
             row.get('page_number'), row.get('slide_number'), row.get('section_title'), float(row['fusion_score']), row.get('metadata') or {}))

@@ -1,5 +1,6 @@
 """Query rewriting, grounded answer generation, and citation validation."""
 import re
+from functools import lru_cache
 from google import genai
 from google.genai import types
 from config import settings
@@ -9,6 +10,7 @@ SYSTEM = """You are QueryDesk, an AI document assistant. Answer using only suppl
 
 class GenerationError(RuntimeError): pass
 
+@lru_cache(maxsize=1)
 def client():
     if not settings.gemini_api_key: raise GenerationError('Gemini is not configured')
     return genai.Client(api_key=settings.gemini_api_key, http_options=types.HttpOptions(timeout=60000))
@@ -20,7 +22,7 @@ def rewrite_query(question: str, history: list[dict]) -> str:
         short_history = '\n'.join(f"{m['role']}: {m['content'][:1000]}" for m in recent)
         result = client().models.generate_content(model=settings.gemini_generation_model,
             contents=f"Rewrite the final question as a standalone retrieval query. Preserve entities and intent. Do not add facts.\nHistory:\n{short_history}\nQuestion: {question}",
-            config=types.GenerateContentConfig(temperature=0, max_output_tokens=256))
+            config=types.GenerateContentConfig(max_output_tokens=256))
         return (result.text or '').strip()[:1000] or question
     except Exception:
         return question
@@ -42,7 +44,7 @@ def answer(question: str, history: list[dict], document_ids: list[str]) -> tuple
     for attempt in range(2):
         instruction = SYSTEM if attempt == 0 else SYSTEM + ' Your previous response lacked valid citations. Rewrite with only valid source IDs or explicitly say evidence is insufficient.'
         response = client().models.generate_content(model=settings.gemini_generation_model, contents=prompt,
-            config=types.GenerateContentConfig(system_instruction=instruction, temperature=0.1, max_output_tokens=settings.max_answer_tokens))
+            config=types.GenerateContentConfig(system_instruction=instruction, max_output_tokens=settings.max_answer_tokens))
         text = (response.text or '').strip()
         if not text: raise GenerationError('Gemini returned no answer')
         valid, citations = validate_citations(text, sources)

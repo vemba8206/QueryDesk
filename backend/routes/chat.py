@@ -98,7 +98,7 @@ def stream(body: ChatRequest):
             prompt = build_prompt(body.question, history, sources)
             parts = []
             for response in client().models.generate_content_stream(model=settings.gemini_generation_model, contents=prompt,
-                config=types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.1, max_output_tokens=settings.max_answer_tokens)):
+                config=types.GenerateContentConfig(system_instruction=SYSTEM, max_output_tokens=settings.max_answer_tokens)):
                 token = response.text or ''
                 if token:
                     parts.append(token); yield event('token', {'text': token})
